@@ -1,0 +1,221 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{tabularx}
+
+\begin{document}
+
+\begin{center}
+    {\large\bfseries Relatório --- Trabalho 5: Transmissor UART}\\[4pt]
+    Lucas Damo $\cdot$ Antônio dos Santos\\[4pt]
+    Projeto de Sistemas Integrados (98G07-04) $\cdot$ Turma 310 $\cdot$ 13/11/2026
+\end{center}
+
+\section*{1. Visão geral}
+
+Projetamos o bloco \texttt{uart\_tx} em SystemVerilog (o item 1 pede VHDL; o professor autorizou o uso de SystemVerilog). Ele recebe um byte em \texttt{data\_p\_in}, sinalizado por \texttt{data\_p\_en\_in}, e o envia serialmente em \texttt{uart\_data\_tx} na taxa selecionada por \texttt{uart\_rate\_tx\_sel}. O RTL foi verificado no QuestaSim 2025.3 com um testbench autoverificável e sintetizado no Cadence Genus 21.1 com a biblioteca ASAP7 (7 nm) usada no laboratório 2.
+
+\section*{2. Arquitetura}
+
+Toda a lógica é sensível à borda de subida de \texttt{clock\_in} (100 MHz) e usa reset síncrono ativo em nível alto (Tabela 1). No reset, \texttt{uart\_data\_tx} vai para 1, o nível ocioso da linha. O quadro segue a Figura 2: start bit (0), 8 bits de dados com o LSB primeiro e stop bit (1), sem paridade. A saída vem direto de um flip-flop, então não tem glitches.
+
+\textbf{Gerador de baud rate:} um contador decrescente de 14 bits é recarregado com N − 1 a cada bit, com N = round(100 MHz / taxa) ciclos de \texttt{clock\_in} por bit. O erro de taxa fica abaixo de 0,01\%, muito dentro da tolerância usual de uma UART (cerca de 2\%):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.20\textwidth}|>{\raggedright\arraybackslash}p{0.17\textwidth}|>{\raggedright\arraybackslash}p{0.18\textwidth}|>{\raggedright\arraybackslash}p{0.20\textwidth}|>{\raggedright\arraybackslash}p{0.17\textwidth}|}
+\hline
+\textbf{uart\_rate\_tx\_sel} & \textbf{Taxa (bps)} & \textbf{N (ciclos/bit)} & \textbf{Taxa real (bps)} & \textbf{Erro} \\
+\hline
+00 & 9 600 & 10 417 & 9 599,69 & −0,003\% \\
+\hline
+01 & 19 200 & 5 208 & 19 201,23 & +0,006\% \\
+\hline
+10 & 28 800 & 3 472 & 28 801,84 & +0,006\% \\
+\hline
+11 & 57 600 & 1 736 & 57 603,69 & +0,006\% \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.17\textwidth}|>{\raggedright\arraybackslash}p{0.75\textwidth}|}
+\hline
+\textbf{Estado} & \textbf{Ação} \\
+\hline
+IDLE & linha em 1; se data\_p\_en\_in = 1, captura data\_p\_in e a taxa, põe a linha em 0 $\rightarrow$ START \\
+\hline
+START & após N ciclos, envia o bit 0 $\rightarrow$ DATA \\
+\hline
+DATA & a cada N ciclos envia o próximo bit; após o bit 7 põe a linha em 1 $\rightarrow$ STOP \\
+\hline
+STOP & após N ciclos $\rightarrow$ IDLE \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Decisões onde a especificação não define o comportamento:}
+
+\begin{itemize}
+    \item O bloco não tem saída de \textquotedbl{}ocupado\textquotedbl{}. Um pulso em \texttt{data\_p\_en\_in} durante uma transmissão é ignorado; quem envia deve esperar o fim do quadro (10 bits).
+    \item O byte e a taxa são capturados no início do quadro. Mudar \texttt{data\_p\_in} ou \texttt{uart\_rate\_tx\_sel} durante a transmissão não altera o quadro em curso.
+    \item \texttt{data\_p\_en\_in} é lido em nível em IDLE: se ficar em 1, os quadros saem um após o outro, com o stop bit durando N + 1 ciclos.
+    \item A polaridade do reset não é especificada; usamos ativo em nível alto, como no trabalho 4.
+\end{itemize}
+
+\section*{3. Verificação}
+
+O testbench (\texttt{tb.sv}) tem um driver, que dá um pulso de um ciclo em \texttt{data\_p\_en\_in} e logo depois troca \texttt{data\_p\_in}, e um receptor UART, que amostra cada bit no meio usando a taxa da Tabela 2. Um scoreboard guarda numa fila os bytes esperados. Um verificador de bordas exige que toda transição dentro do quadro caia sobre a grade de bits (tolerância de 1\% de um bit), o que confere a taxa de transmissão. Um watchdog de 50 ms faz o teste falhar, em vez de travar, se um quadro nunca chegar. Testes aplicados:
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.46\textwidth}|>{\raggedright\arraybackslash}p{0.07\textwidth}|>{\raggedright\arraybackslash}p{0.39\textwidth}|}
+\hline
+\textbf{Teste} & \textbf{Item} & \textbf{Resultado esperado} \\
+\hline
+As 4 taxas, 10 bytes cada: 00, FF, 55, AA, 01, 80, 41 e 3 aleatórios & 3, 4 & byte recebido igual ao enviado; start 0, stop 1; bordas no tempo de bit \\
+\hline
+data\_p\_in muda logo após o pulso de data\_p\_en\_in (todos os testes) & --- & o quadro mantém o byte capturado \\
+\hline
+Linha após o reset e entre quadros & 3 & uart\_data\_tx em 1 \\
+\hline
+Pulso em data\_p\_en\_in durante um quadro & --- & ignorado, nenhum quadro extra \\
+\hline
+Troca de uart\_rate\_tx\_sel no meio de um quadro & 4 & o quadro mantém a taxa inicial \\
+\hline
+Pulso de reset de 3 ns entre bordas de clock\_in & 2 & ignorado (reset síncrono) \\
+\hline
+Reset durante o start bit & 2 & linha vai a 1 só na borda seguinte de clock\_in; o próximo quadro sai correto \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Resultado:} \texttt{PASS}, 0 erros, 44 quadros verificados em 21,71 ms de tempo simulado (ver \texttt{out.log}).
+
+Para validar o próprio testbench, inserimos 12 defeitos no RTL, um de cada vez. O testbench detectou todos (\textquotedbl{}timeout\textquotedbl{}: o watchdog acusou um quadro que nunca chegou):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.33\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.33\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|}
+\hline
+\textbf{Defeito inserido no RTL} & \textbf{Erros} & \textbf{Defeito inserido no RTL} & \textbf{Erros} \\
+\hline
+reset assíncrono & 2 & byte não capturado no início & 43 \\
+\hline
+bits enviados MSB primeiro & 33 & taxa não capturada no início & 2 \\
+\hline
+divisor errado para 28 800 bps & 38 & data\_p\_en\_in reinicia o quadro & 4 \\
+\hline
+taxas 10 e 11 trocadas & timeout & só 7 bits de dados & 2 \\
+\hline
+stop bit em 0 & timeout & linha em 0 após o reset & 3 \\
+\hline
+start bit em 1 & timeout & reset sem efeito & timeout \\
+\hline
+\end{tabular}
+\end{center}
+
+\section*{4. Síntese lógica}
+
+O script \texttt{synth/scripts/genus\_t5.tcl} segue a estrutura dos scripts do laboratório 2: mesmas bibliotecas ASAP7 LVT, corner TT (0,7 V, 25 $^\circ$C), LEFs escalados 4x e arquivo QRC, com inserção de clock gating ativada. As constraints estão em \texttt{synth/constraints/uart\_tx.sdc} (unidades da biblioteca: ps e fF):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.42\textwidth}|>{\raggedright\arraybackslash}p{0.18\textwidth}|>{\raggedright\arraybackslash}p{0.31\textwidth}|}
+\hline
+\textbf{Constraint} & \textbf{Valor} & \textbf{Motivo} \\
+\hline
+create\_clock clock\_in & 10 000 ps & 100 MHz (item 5) \\
+\hline
+set\_clock\_uncertainty / transition & 100 ps / 20 ps & margem para jitter e skew \\
+\hline
+set\_input\_delay (reset\_in, data\_p\_in, data\_p\_en\_in, uart\_rate\_tx\_sel) & 3 000 ps & 30\% do período, como no lab 2; todas as entradas são síncronas a clock\_in \\
+\hline
+set\_output\_delay (uart\_data\_tx) & 3 000 ps & 30\% do período \\
+\hline
+set\_driving\_cell / set\_load & BUFx2 / 2 fF & entradas e saídas realistas \\
+\hline
+\end{tabular}
+\end{center}
+
+Não há false paths: diferente do trabalho 4, nenhuma entrada é assíncrona. O \texttt{check\_design} não encontrou referências não resolvidas e o \texttt{report timing -lint} não apontou nenhum problema.
+
+\section*{5. Resultados}
+
+\textbf{Timing} (\texttt{uart\_tx.timing.rep} e \texttt{uart\_tx.timing\_reg2reg.rep}): todos os caminhos cumprem a restrição de 100 MHz com folga.
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.61\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.18\textwidth}|}
+\hline
+\textbf{Caminho} & \textbf{Atraso} & \textbf{Slack} \\
+\hline
+Pior caminho geral: reset\_in $\rightarrow$ enable do clock gating (com 3 000 ps de input delay) & 112 ps & +6 737 ps \\
+\hline
+Pior caminho interno: cnt\_reg[0] $\rightarrow$ cnt\_reg[2] (decremento do contador de baud) & 497 ps & +9 400 ps \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Área} (\texttt{uart\_tx.area.rep} e \texttt{uart\_tx.gates.rep}):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.55\textwidth}|>{\raggedright\arraybackslash}p{0.14\textwidth}|>{\raggedright\arraybackslash}p{0.23\textwidth}|}
+\hline
+\textbf{Tipo} & \textbf{Células} & \textbf{Área ($\mu$m$^2$)} \\
+\hline
+Flip-flops (34 DFFHQNx1, 3 DFFHQx4) & 37 & 176,126 \\
+\hline
+Clock gating (ICGx1) & 4 & 16,796 \\
+\hline
+Inversores & 18 & 12,597 \\
+\hline
+Lógica combinacional & 120 & 145,333 \\
+\hline
+Total de células & 179 & 350,853 \\
+\hline
+Interconexão (estimada) & --- & 138,962 \\
+\hline
+\textbf{Área total} &  & \textbf{489,815} \\
+\hline
+\end{tabular}
+\end{center}
+
+O RTL tem 42 flip-flops, mas o registrador \texttt{div} só assume 4 valores constantes, e alguns de seus bits são sempre iguais entre si; o Genus juntou 5 deles, ficando com 37. Como o reset é síncrono, os flip-flops não têm reset assíncrono (DFFHQN), e o reset entra pela lógica do D. O clock gating cobre 34 dos 37 flip-flops (92\%).
+
+\textbf{Potência} (\texttt{uart\_tx.power.rep}, estimativa vectorless do Genus, a 100 MHz):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.22\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.17\textwidth}|>{\raggedright\arraybackslash}p{0.17\textwidth}|>{\raggedright\arraybackslash}p{0.11\textwidth}|}
+\hline
+\textbf{Categoria} & \textbf{Leakage} & \textbf{Interna} & \textbf{Chaveamento} & \textbf{Total} & \textbf{\%} \\
+\hline
+Registradores & 0,088 & 4,378 & 0,298 & 4,764 & 53,5 \\
+\hline
+Lógica & 0,101 & 0,983 & 1,508 & 2,592 & 29,1 \\
+\hline
+Clock & 0,012 & 0,438 & 1,099 & 1,550 & 17,4 \\
+\hline
+\textbf{Total ($\mu$W)} & 0,202 & 5,799 & 2,905 & \textbf{8,906} & 100 \\
+\hline
+\end{tabular}
+\end{center}
+
+A potência total é de 8,91 $\mu$W, com os registradores respondendo por 53\% do total.
+
+\section*{6. Arquivos entregues}
+
+\begin{itemize}
+    \item \texttt{uart\_tx.sv}: RTL do bloco.
+    \item \texttt{tb.sv}, \texttt{uart\_tx\_if.sv}, \texttt{sim.do}, \texttt{out.log}: testbench, interface, script e log da simulação (\texttt{vsim -c -do \textquotedbl{}do sim.do; quit -f\textquotedbl{}}).
+    \item \texttt{synth/scripts/genus\_t5.tcl} e \texttt{synth/constraints/uart\_tx.sdc}: script de síntese e constraints. Executar em \texttt{synth/run} com \texttt{genus -batch -files ../scripts/genus\_t5.tcl}, com as pastas \texttt{lib}, \texttt{lef}, \texttt{techlef} e \texttt{qrc} do laboratório 2 dentro de \texttt{synth/}.
+    \item \texttt{synth/reports/}: relatórios de timing, área, portas, potência, clocks, lint e clock gating.
+    \item \texttt{synth/outputs/}: netlist sintetizada e SDC gerado pelo Genus.
+\end{itemize}
+
+\end{document}
