@@ -1,0 +1,121 @@
+
+ 	 Check Design Report (c)
+	 ------------------- 
+No subdesign's name is greater than 1.5k in length.
+
+ Feedthrough Module(s)
+ -------------------------
+No feed through module in 'i2c_driver'
+
+  Unresolved References & Empty Modules
+  ------------------------------------- 
+No unresolved references in design 'i2c_driver'
+
+No empty modules in design 'i2c_driver'
+
+ Unloaded Pin(s), Port(s)
+ -------------------------
+No unloaded sequential element in 'i2c_driver'
+
+No unloaded port in 'i2c_driver'
+
+ Unloaded Combinational Pin(s)
+ -------------------------------
+No unloaded combinational element in 'i2c_driver'
+
+ Assigns
+ ------- 
+Total number of assign statements in design 'i2c_driver' : 0
+
+ Undriven Port(s)/Pin(s)
+ ------------------------
+No undriven combinational pin in 'i2c_driver'
+
+No undriven sequential pin in 'i2c_driver'
+
+No undriven hierarchical pin in 'i2c_driver'
+
+No undriven port in 'i2c_driver'
+
+ Multidriven Port(s)/Pin(s)
+--------------------------
+
+No multidriven combinational pin in 'i2c_driver'
+
+The following sequential pin(s) in design 'i2c_driver' are multidriven
+pin:i2c_driver/sda_sync_reg[0]/D
+Total number of sequential multidriven pin(s) in design 'i2c_driver' : 1
+
+No multidriven hierarchical pin in 'i2c_driver'
+
+No multidriven ports in 'i2c_driver'
+
+No multidriven unloaded nets in 'i2c_driver'
+
+  Constant Pin(s)
+  ----------------
+design 'i2c_driver' has the following constant input combinational pin(s)
+pin:i2c_driver/g2589__1705/A
+pin:i2c_driver/g1__2346/A
+Total number of constant combinational pins in design 'i2c_driver' : 2
+
+No constant sequential pin(s) in design 'i2c_driver'
+
+No constant hierarchical pin(s) in design 'i2c_driver'
+
+No constant connected ports in design 'i2c_driver'
+
+  Preserved instances(s)
+  ----------------
+No preserved combinational instance(s) in design 'i2c_driver'
+No preserved sequential instance(s) in design 'i2c_driver'
+No preserved hierarchical instance(s) in design 'i2c_driver'
+
+  Physical only instances(s)
+  ----------------
+No physical only instance(s) in design 'i2c_driver'
+
+  Logical only instance(s) and linked libcells
+    -----------------------------------------
+No logical only instance(s) in design 'i2c_driver'
+
+Libcells with no corresponding LEF
+----------------------------------
+No libcell(s) found.
+
+LEF cells with no corresponding libcell
+---------------------------------------
+
+No physical (LEF) cells found.
+
+ Summary
+ ------- 
+
+              Name                       Total
+----------------------------------------------
+Unresolved References                        0
+Empty Modules                                0
+Unloaded Port(s)                             0
+Unloaded Sequential Pin(s)                   0
+Unloaded Combinational Pin(s)                0
+Assigns                                      0
+Undriven Port(s)                             0
+Undriven Leaf Pin(s)                         0
+Undriven hierarchical pin(s)                 0
+Multidriven Port(s)                          0
+Multidriven Leaf Pin(s)                      1
+Multidriven hierarchical Pin(s)              0
+Multidriven unloaded net(s)                  0
+Constant Port(s)                             0
+Constant Leaf Pin(s)                         2
+Constant hierarchical Pin(s)                 0
+Preserved leaf instance(s)                   0
+Preserved hierarchical instance(s)           0
+Feedthrough Modules(s)                       0
+Libcells with no LEF cell                    0
+Physical (LEF) cells with no libcell         0
+Subdesigns with long module name             0
+Physical only instance(s)                    0
+Logical only instance(s)                     0
+
+  Done Checking the design.

@@ -1,0 +1,172 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+\usepackage{lmodern,textcomp}
+\usepackage[margin=2cm]{geometry}
+\usepackage{graphicx,booktabs,tabularx,array,float}
+\usepackage[font=small]{caption}
+\renewcommand{\arraystretch}{1.15}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\newcommand{\sig}[1]{\texttt{#1}}
+
+\begin{document}
+
+\begin{center}
+{\large\bfseries Pontifícia Universidade Católica do Rio Grande do Sul}\\[2pt]
+Projeto de Sistemas Integrados -- 98G07-04 -- Turma 310\\[8pt]
+{\LARGE\bfseries Trabalho Final: Driver I2C para o PCF8574A (\sig{i2c\_driver})}\\[8pt]
+Vinicius Mibielli \quad -- \quad Dezembro de 2026
+\end{center}
+
+\section{Arquitetura}
+
+O RTL foi escrito em SystemVerilog (\sig{rtl/i2c\_driver.sv}); o \sig{generic} da Tabela 1 virou
+\sig{parameter A\_PINS = 3'b000}. Cada \sig{enable} com o bloco livre faz uma escrita completa no
+PCF8574A: START, endereço \sig{0x70} (\sig{0111} + A2\,A1\,A0 = \sig{000} + W = 0), ACK, o byte de
+\sig{data\_p}, ACK e STOP, sempre com o MSB primeiro. O dado é travado no \sig{enable}, um \sig{enable}
+com \sig{busy} = 1 é ignorado e, se o escravo não responder ao endereço (NACK), o bloco faz o STOP sem
+mandar o dado. O SDA é dreno aberto: o bloco só puxa a linha para 0 ou a solta (\sig{'z}), e o 1 vem
+do pull-up externo. A leitura do ACK passa por dois flip-flops. O reset é assíncrono e ativo em alto,
+e \sig{busy}, \sig{scl} e \sig{sda\_low} saem direto de flip-flops.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{fig/blocos.png}
+\caption{Diagrama de blocos.}
+\end{figure}
+
+Com \sig{clock} de 100\,MHz, cada bit (um período de SCL de 10\,\textmu s, 100\,kHz) é dividido em
+4 quartos de 250 ciclos (2,5\,\textmu s), contados por \sig{q\_cnt} e \sig{phase}.
+
+\begin{table}[H]\centering
+\caption{Os 4 quartos de cada bit.}
+\begin{tabular}{ccl}
+\toprule
+Quarto & SCL & O que acontece \\
+\midrule
+0 & 0 & SCL acabou de cair \\
+1 & 0 & SDA recebe o próximo bit (meio do SCL em 0) \\
+2 & 1 & SCL sobe \\
+3 & 1 & No ACK, o SDA é amostrado no início deste quarto (meio do SCL em 1) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.95\linewidth]{fig/fsm.png}
+\caption{FSM do driver. Uma transação completa leva 205\,\textmu s.}
+\end{figure}
+
+\section{Verificação}
+
+O testbench (\sig{tb/tb\_top\_i2c\_driver.sv}) liga o \sig{sda} a um \sig{pullup} e a um modelo do
+PCF8574A, também em dreno aberto, que dá o ACK ao endereço e escreve o byte na sua porta. Um monitor
+independente separa cada transação entre START e STOP, lê os bytes e os bits de ACK e compara com uma
+fila de escritas esperadas. Ele também mede, a cada borda do SCL, o período, o tempo em 1 e o duty
+cycle, como no testbench do divisor de clock do Trabalho 1. A simulação RTL e a pós-síntese
+(netlist do Genus com SDF) deram o mesmo resultado: 44 testes, 35 escritas corretas, 2 NACKs
+tratados, 0 divergências e 659 períodos de SCL medidos, todos com 10,000\,\textmu s
+(100\,kHz, duty cycle de 50\%).
+
+\begin{table}[H]\centering
+\caption{Casos de teste.}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{4.2cm}Xc}
+\toprule
+Caso & O que verifica & Resultado \\
+\midrule
+T1 Repouso                 & Depois do reset: SCL = 1, SDA solto e \sig{busy} = 0 & OK \\
+T2 Escrita                 & \sig{A5}, \sig{00}, \sig{FF} e \sig{3C} chegam corretos na porta do modelo & OK \\
+T3 \sig{busy}              & Sobe no ciclo seguinte ao \sig{enable} e só desce 5\,\textmu s depois do STOP & OK \\
+T4 Pedido durante o envio  & \sig{enable} com \sig{busy} = 1 (START, endereço, ACK, dado e depois do STOP) é ignorado & OK \\
+T5 Dado muda no envio      & \sig{data\_p} muda a cada 1\,\textmu s e o byte escrito não muda & OK \\
+T6 Endereço                & O primeiro byte de toda transação é \sig{0x70} & OK \\
+T7 NACK                    & Modelo em outro endereço: STOP sem o dado, porta intacta e \sig{busy} volta a 0 & OK \\
+T8 Reset assíncrono        & Reset no dado e no START: SCL = 1, SDA solto e \sig{busy} = 0 em 2\,ns, antes da borda do clock & OK \\
+T9 Escritas seguidas       & \sig{enable} no ciclo seguinte à descida do \sig{busy} & OK \\
+T10 Aleatórios             & 20 bytes com \sig{\$urandom} e intervalos aleatórios & OK \\
+T11 Período do SCL         & 10\,\textmu s entre subidas e 5\,\textmu s em 1 em todas as transações & OK \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{fig/print_onda_a5.png}
+\caption{Questa: escrita de \sig{0xA5}. START, \sig{0x70}, ACK do modelo (\sig{ack\_drv}),
+\sig{A5}, ACK e STOP; no fim, a porta do modelo passa de \sig{FF} para \sig{A5}.}
+\end{figure}
+
+\section{Constraints}
+
+\begin{table}[H]\centering
+\caption{\sig{syn/constraints/i2c\_driver.sdc}.}
+\begin{tabular}{>{\ttfamily}l l}
+\toprule
+\normalfont Comando & Valor \\
+\midrule
+create\_clock          & 10\,ns (100\,MHz) em \sig{clock} \\
+set\_clock\_uncertainty & 0,20\,ns setup; 0,05\,ns hold \\
+set\_clock\_transition  & 0,10\,ns \\
+set\_input\_delay       & 2,0\,ns em \sig{data\_p}, \sig{enable}, \sig{reset} e \sig{sda} \\
+set\_false\_path        & a partir de \sig{reset} (assíncrono) e \sig{sda} (sincronizado com 2 FFs) \\
+set\_output\_delay      & 3,0\,ns em \sig{busy}, \sig{scl} e \sig{sda} \\
+set\_input\_transition  & 0,10\,ns \\
+set\_load               & 0,01\,pF \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+O \sig{check\_timing\_intent} não apontou nenhuma porta sem restrição.
+
+\section{Resultados da síntese}
+
+Cadence Genus 21.12, biblioteca STM 65\,nm CORE65GPSVT, corner de pior caso (0,90\,V, 125\,\textdegree C).
+Não há latches nem referências não resolvidas, e a saída do \sig{sda} virou um inversor tri-state
+\sig{HS65\_GS\_ITHX10} com entrada em 1 e \sig{E} = \sig{sda\_low}: puxa para 0 ou fica em alta impedância.
+
+\begin{table}[H]\centering
+\caption{Timing a 100\,MHz.}
+\begin{tabular}{lll}
+\toprule
+Caminho & Início $\rightarrow$ fim & Slack \\
+\midrule
+Pior caminho          & \sig{sda\_low\_reg} $\rightarrow$ \sig{sda} (tri-state) & +6,591\,ns \\
+Entrada $\rightarrow$ reg & \sig{enable} $\rightarrow$ \sig{state\_reg[2]} & +7,134\,ns \\
+Reg $\rightarrow$ reg & \sig{q\_cnt\_reg[5]} $\rightarrow$ \sig{state\_reg[2]} & +8,292\,ns \\
+\midrule
+Fmax (reg $\rightarrow$ reg) & & $\approx$ 585\,MHz \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering
+\caption{Área.}
+\begin{tabular}{ll}
+\toprule
+Células   & 772,20\,\textmu m$^2$ \\
+Interconexão (estimada) & 346,88\,\textmu m$^2$ \\
+Total     & 1119,08\,\textmu m$^2$ \\
+Instâncias & 142 (103 combinacionais, 1 tri-state, 38 flip-flops) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Os 38 flip-flops são \sig{q\_cnt} (8), \sig{phase} (2), \sig{bit\_cnt} (3), \sig{shreg} (8),
+\sig{data\_reg} (8), \sig{state} (3), \sig{nack}, \sig{busy}, \sig{scl}, \sig{sda\_low} e \sig{sda\_sync} (2).
+
+\begin{table}[H]\centering
+\caption{Potência média com a atividade da simulação RTL (VCD).}
+\begin{tabular}{lrrrr}
+\toprule
+Categoria & Leakage & Interna & Chaveamento & Total \\
+\midrule
+Registradores & 15,30\,\textmu W & 27,73\,\textmu W & 1,28\,\textmu W & 44,31\,\textmu W \\
+Lógica        & 10,72\,\textmu W &  1,84\,\textmu W & 2,21\,\textmu W & 14,77\,\textmu W \\
+Clock         &  0               &  0               & 3,39\,\textmu W &  3,39\,\textmu W \\
+\midrule
+Total         & 26,02\,\textmu W & 29,58\,\textmu W & 6,87\,\textmu W & 62,47\,\textmu W \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

@@ -1,0 +1,245 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{tabularx}
+
+\begin{document}
+
+\begin{center}
+    {\large\bfseries Relatório --- Trabalho Final: Driver I2C}\\[4pt]
+    Lucas Damo $\cdot$ Antônio dos Santos\\[4pt]
+    Projeto de Sistemas Integrados (98G07-04) $\cdot$ Turma 310 $\cdot$ 04/12/2026
+\end{center}
+
+\section*{1. Visão geral}
+
+Projetamos o bloco \texttt{i2c\_driver} em SystemVerilog. A cada pulso em \texttt{enable}, ele escreve o byte de \texttt{data\_p} no expansor de I/O PCF8574A pelo barramento I2C, a 100 kHz, e mantém \texttt{busy} em 1 até o fim da escrita. Com A2 = A1 = A0 = 0 (item 12), o endereço de 7 bits é 0x38 e o byte de endereço com escrita é 0x70 (Tabela 1 da especificação). O RTL foi verificado no QuestaSim 2025.3 com um testbench autoverificável e sintetizado no Cadence Genus 21.1 com a biblioteca STM 65 nm CORE65GPSVT.
+
+\section*{2. Arquitetura}
+
+Toda a lógica é sensível à borda de subida de \texttt{clock} (100 MHz) e usa reset assíncrono ativo em nível alto (itens 3 a 5). O módulo tem exatamente as portas da Tabela 1, com \texttt{sda} como \texttt{inout}. Os endereços físicos A2, A1 e A0 são parâmetros (o equivalente em SystemVerilog a um generic, item 12), assim como as frequências de \texttt{clock} e de SCL.
+
+\textbf{Temporização do barramento:} cada período de SCL é dividido em 4 quartos de 250 ciclos (2,5 $\mu$s): SCL fica em 0 nos dois primeiros e em 1 nos dois últimos, e o SDA muda no meio do SCL baixo. Assim SCL tem exatamente 100 kHz (o item 6 fala em SDA, mas trata do relógio do protocolo, o SCL) e todos os tempos do modo padrão do I2C são atendidos com folga:
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.42\textwidth}|>{\raggedright\arraybackslash}p{0.25\textwidth}|>{\raggedright\arraybackslash}p{0.25\textwidth}|}
+\hline
+\textbf{Parâmetro I2C (modo padrão)} & \textbf{Limite} & \textbf{Neste projeto} \\
+\hline
+Frequência de SCL & $\leq$ 100 kHz & 100 kHz \\
+\hline
+tLOW / tHIGH (SCL baixo / alto) & $\geq$ 4,7 $\mu$s / $\geq$ 4,0 $\mu$s & 5,0 $\mu$s / 5,0 $\mu$s \\
+\hline
+tHD;STA (START até SCL cair) & $\geq$ 4,0 $\mu$s & 5,0 $\mu$s \\
+\hline
+tSU;STO (SCL sobe até STOP) & $\geq$ 4,0 $\mu$s & 5,0 $\mu$s \\
+\hline
+tBUF (STOP até o próximo START) & $\geq$ 4,7 $\mu$s & 10,0 $\mu$s \\
+\hline
+tSU;DAT (SDA estável antes de SCL subir) & $\geq$ 0,25 $\mu$s & 2,5 $\mu$s \\
+\hline
+tVD;DAT (SCL cai até SDA válido) & $\leq$ 3,45 $\mu$s & 2,5 $\mu$s \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.79\textwidth}|}
+\hline
+\textbf{Estado} & \textbf{Ação} \\
+\hline
+IDLE & SCL e SDA em 1, busy em 0; com enable = 1, captura data\_p, liga busy $\rightarrow$ START \\
+\hline
+START & 5 $\mu$s com SCL e SDA em 1, depois SDA cai com SCL em 1 e fica 5 $\mu$s assim $\rightarrow$ BITS (endereço) \\
+\hline
+BITS & envia os 8 bits do byte, MSB primeiro $\rightarrow$ ACK \\
+\hline
+ACK & libera o SDA e lê a resposta do escravo no meio do SCL alto; após o endereço com ACK $\rightarrow$ BITS (dado); após o dado, ou com NACK $\rightarrow$ STOP \\
+\hline
+STOP & SDA em 0 e SCL sobe; o SDA é liberado com SCL em 1 (condição de STOP) $\rightarrow$ BUF \\
+\hline
+BUF & 5 $\mu$s de barramento livre, depois busy cai $\rightarrow$ IDLE \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{SDA em dreno aberto:} o bloco só puxa o SDA para 0 ou o solta (\texttt{sda = sda\_low ? 0 : 'z}); o nível 1 vem do resistor de pull-up do barramento. Isso permite ler o ACK do PCF8574A pela mesma porta \texttt{inout}. Na síntese, esse buffer virou a célula tri-state HS65\_GS\_ITHX10. O valor lido do SDA passa por um sincronizador de 2 flip-flops antes de ser usado. SCL, SDA e busy saem direto de flip-flops, sem glitches.
+
+\textbf{Decisões onde a especificação não define o comportamento (item 13):}
+
+\begin{itemize}
+    \item Cada pulso em \texttt{enable} gera uma transação completa: START, endereço, ACK, um byte de dado, ACK e STOP. A Figura 1 permite vários bytes na mesma transação; enviamos um por escrita.
+    \item \texttt{busy} sobe no ciclo seguinte ao \texttt{enable} e só cai depois do STOP e de 5 $\mu$s de barramento livre. Um \texttt{enable} com \texttt{busy} em 1 é ignorado.
+    \item Um NACK, no endereço ou no dado, encerra a transação com STOP; não há nova tentativa, e a especificação não tem porta de erro.
+    \item O SCL é saída comum (push-pull): a Tabela 1 o define como \texttt{out}, há um único mestre e o PCF8574A não estica o clock.
+\end{itemize}
+
+\section*{3. Verificação}
+
+O testbench (\texttt{tb.sv}) tem um driver, que dá um pulso de um ciclo em \texttt{enable} e logo depois troca \texttt{data\_p}, um modelo do PCF8574A e um monitor do barramento. O modelo responde ACK ao seu endereço e ao byte de dado, e pode ser configurado para responder NACK. O barramento tem pull-up no SDA; se o mestre forçar 1 enquanto o escravo puxa 0, o SDA vira X e o teste falha. O monitor detecta START e STOP, monta os bytes de cada transação e os compara com os esperados, e confere todos os tempos da tabela da seção 2. Também verifica que \texttt{busy} está em 1 durante toda a transação e que, quando cai, o barramento está livre. Um watchdog de 20 ms faz o teste falhar se \texttt{busy} nunca cair. O \texttt{sim.do} executa o teste duas vezes: com A2 A1 A0 = 000 e com 101.
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.48\textwidth}|>{\raggedright\arraybackslash}p{0.09\textwidth}|>{\raggedright\arraybackslash}p{0.35\textwidth}|}
+\hline
+\textbf{Teste} & \textbf{Item} & \textbf{Resultado esperado} \\
+\hline
+Reset & 5 & busy em 0, SCL e SDA em 1 \\
+\hline
+9 escritas seguidas: 00, FF, 55, AA, 01, 80 e 3 bytes aleatórios; cada uma começa assim que busy cai & 6 a 11 & START, 0x70, ACK, byte, ACK, STOP, com todos os tempos dentro do limite \\
+\hline
+data\_p muda logo após o pulso de enable (todas as escritas) & 7 & a transação mantém o byte capturado \\
+\hline
+Pulso em enable durante uma transação & 8 & ignorado, nenhuma transação extra \\
+\hline
+Escravo não responde ao endereço (NACK) & 13 & STOP logo após o byte de endereço \\
+\hline
+Escravo responde NACK ao dado & 13 & STOP normal ao fim do dado \\
+\hline
+Pulso de reset de 2 ns entre bordas de clock, no meio do endereço & 5 & barramento liberado e busy em 0 na hora; a escrita seguinte sai correta \\
+\hline
+Execução com A2 A1 A0 = 101 & 12 & byte de endereço 0x7A \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Resultado:} \texttt{PASS} nas duas execuções, com 13 transações verificadas em 2,62 ms de tempo simulado cada (ver \texttt{out.log} e \texttt{out\_addr101.log}).
+
+Para validar o próprio testbench, inserimos 15 defeitos no RTL, um de cada vez. O testbench detectou 14 (\textquotedbl{}timeout\textquotedbl{}: o watchdog acusou que busy nunca caiu):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.33\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.33\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|}
+\hline
+\textbf{Defeito inserido no RTL} & \textbf{Erros} & \textbf{Defeito inserido no RTL} & \textbf{Erros} \\
+\hline
+reset síncrono & 2 & SDA não liberado no ACK & 3 \\
+\hline
+bits enviados LSB primeiro & 13 & NACK ignorado & 1 \\
+\hline
+endereço errado (0100xxx) & 13 & sem condição de STOP & 26 \\
+\hline
+bit R/W em 1 (leitura) & 13 & busy cai antes do STOP & timeout \\
+\hline
+pinos A2 A1 A0 ignorados & 13 (só com 101) & enable reinicia a transação & 4 \\
+\hline
+SCL a 125 kHz & 468 & byte não capturado no enable & 11 \\
+\hline
+SDA forçado em 1 (push-pull) & 46 & bytes de 7 bits & 4 \\
+\hline
+tempo livre após STOP reduzido para 2,5 $\mu$s & não detectado &  &  \\
+\hline
+\end{tabular}
+\end{center}
+
+O único defeito não detectado não é uma falha: mesmo com só 2,5 $\mu$s no estado BUF, o estado START mantém mais 5 $\mu$s de barramento livre antes de baixar o SDA. O tBUF fica em 7,5 $\mu$s, ainda acima do mínimo de 4,7 $\mu$s que o monitor confere em todo START. O projeto garante o tBUF duas vezes.
+
+\section*{4. Síntese lógica}
+
+Nos trabalhos 4 e 5 usamos a biblioteca ASAP7 do laboratório 2, mas ela não tem célula tri-state, e o Genus não consegue mapear a porta \texttt{inout sda} (erro MAP-1: \textquotedbl{}Unable to map design without a tristate buffer or inverter\textquotedbl{}). Por isso, neste trabalho usamos a biblioteca STM 65 nm CORE65GPSVT, no corner de pior caso (0,90 V, 125 $^\circ$C), que tem as células tri-state HS65\_GS\_ITHX e HS65\_GS\_BTHX. Essa biblioteca não tem célula de clock gating utilizável pelo Genus (POPT-78), então a inserção de clock gating ficou desligada. O script \texttt{synth/scripts/genus\_t6.tcl} segue a mesma estrutura dos anteriores. As constraints estão em \texttt{synth/constraints/i2c\_driver.sdc} (unidades da biblioteca: ns e pF):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.39\textwidth}|>{\raggedright\arraybackslash}p{0.22\textwidth}|>{\raggedright\arraybackslash}p{0.31\textwidth}|}
+\hline
+\textbf{Constraint} & \textbf{Valor} & \textbf{Motivo} \\
+\hline
+create\_clock clock & 10 ns & 100 MHz (item 3) \\
+\hline
+set\_clock\_uncertainty / transition & 0,1 ns / 0,02 ns & margem para jitter e skew \\
+\hline
+set\_input\_delay (reset, data\_p, enable, sda) & 3 ns & 30\% do período, como no lab 2 \\
+\hline
+set\_output\_delay (busy, scl, sda) & 3 ns & 30\% do período \\
+\hline
+set\_false\_path -from sda & --- & o SDA lido é assíncrono e entra no sincronizador 2-FF \\
+\hline
+set\_driving\_cell / set\_load & HS65\_GS\_BFX7 / 0,002 pF & entradas e saídas realistas \\
+\hline
+\end{tabular}
+\end{center}
+
+O \texttt{check\_design} não encontrou referências não resolvidas e o \texttt{report timing -lint} não apontou nenhum problema. Os avisos LBR do Genus vêm do próprio arquivo da biblioteca (atributos vazios e uma célula de bus keeper que o projeto não usa).
+
+\section*{5. Resultados}
+
+\textbf{Timing} (\texttt{i2c\_driver.timing.rep}, \texttt{i2c\_driver.timing\_reg2reg.rep} e \texttt{i2c\_driver.timing\_sda.rep}): todos os caminhos cumprem a restrição de 100 MHz com folga.
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.61\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.18\textwidth}|}
+\hline
+\textbf{Caminho} & \textbf{Atraso} & \textbf{Slack} \\
+\hline
+Pior caminho geral: enable $\rightarrow$ busy\_reg (com 3 ns de input delay) & 303 ps & +6 487 ps \\
+\hline
+Pior caminho interno: qcnt\_reg[3] $\rightarrow$ state\_reg[0] (fim de quarto $\rightarrow$ próximo estado) & 1 644 ps & +8 172 ps \\
+\hline
+Saída SDA: sda\_low\_reg $\rightarrow$ HS65\_GS\_ITHX10 $\rightarrow$ sda (com 3 ns de output delay) & 184 ps & +6 716 ps \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Área} (\texttt{i2c\_driver.area.rep} e \texttt{i2c\_driver.gates.rep}):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.55\textwidth}|>{\raggedright\arraybackslash}p{0.14\textwidth}|>{\raggedright\arraybackslash}p{0.23\textwidth}|}
+\hline
+\textbf{Tipo} & \textbf{Células} & \textbf{Área ($\mu$m$^2$)} \\
+\hline
+Flip-flops (30 com reset assíncrono, 12 deles com mux de carga na entrada; 9 com set assíncrono) & 39 & 435,240 \\
+\hline
+Tri-state (HS65\_GS\_ITHX10) & 1 & 4,680 \\
+\hline
+Inversores & 22 & 34,320 \\
+\hline
+Lógica combinacional & 79 & 257,400 \\
+\hline
+Total de células & 141 & 731,640 \\
+\hline
+Interconexão (estimada) & --- & 325,533 \\
+\hline
+\textbf{Área total} &  & \textbf{1 057,173} \\
+\hline
+\end{tabular}
+\end{center}
+
+Os 39 flip-flops do RTL foram mantidos. Os 9 com set assíncrono são os que voltam a 1 no reset (SCL, o sincronizador do SDA e os bits em 1 do contador de quartos). A área não é comparável à dos trabalhos 4 e 5, que usaram a tecnologia de 7 nm.
+
+\textbf{Potência} (\texttt{i2c\_driver.power.rep}, estimativa vectorless do Genus, a 100 MHz):
+
+\begin{center}
+\small
+\begin{tabular}{|>{\raggedright\arraybackslash}p{0.22\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.13\textwidth}|>{\raggedright\arraybackslash}p{0.17\textwidth}|>{\raggedright\arraybackslash}p{0.17\textwidth}|>{\raggedright\arraybackslash}p{0.11\textwidth}|}
+\hline
+\textbf{Categoria} & \textbf{Leakage} & \textbf{Interna} & \textbf{Chaveamento} & \textbf{Total} & \textbf{\%} \\
+\hline
+Registradores & 15,088 & 29,578 & 3,259 & 47,924 & 71,0 \\
+\hline
+Lógica & 9,130 & 2,834 & 4,121 & 16,085 & 23,8 \\
+\hline
+Clock & 0,000 & 0,000 & 3,475 & 3,475 & 5,2 \\
+\hline
+\textbf{Total ($\mu$W)} & 24,218 & 32,412 & 10,854 & \textbf{67,484} & 100 \\
+\hline
+\end{tabular}
+\end{center}
+
+A potência total é de 67,5 $\mu$W. O leakage responde por 36\% do total porque o corner é o de pior caso, a 125 $^\circ$C.
+
+\section*{6. Arquivos entregues}
+
+\begin{itemize}
+    \item \texttt{i2c\_driver.sv}: RTL do bloco.
+    \item \texttt{tb.sv}, \texttt{i2c\_driver\_if.sv}, \texttt{sim.do}, \texttt{out.log}, \texttt{out\_addr101.log}: testbench, interface, script e logs das duas simulações (\texttt{vsim -c -do \textquotedbl{}do sim.do; quit -f\textquotedbl{}}).
+    \item \texttt{synth/scripts/genus\_t6.tcl} e \texttt{synth/constraints/i2c\_driver.sdc}: script de síntese e constraints. Executar em \texttt{synth/run} com \texttt{genus -batch -files ../scripts/genus\_t6.tcl}; o script lê a biblioteca direto de \texttt{/soft64/design-kits/stm/65nm-cmos065\_536}.
+    \item \texttt{synth/reports/}: relatórios de timing, área, portas, potência, clocks e lint.
+    \item \texttt{synth/outputs/}: netlist sintetizada e SDC gerado pelo Genus.
+\end{itemize}
+
+\end{document}

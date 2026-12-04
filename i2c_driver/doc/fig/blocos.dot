@@ -1,0 +1,30 @@
+digraph blocos {
+    rankdir=LR; splines=line; nodesep=0.45; ranksep=0.6;
+    node [shape=box, fontname="Helvetica", fontsize=16, penwidth=1.3, margin="0.25,0.15"];
+    edge [fontname="Helvetica", fontsize=11, penwidth=1.3];
+
+    in_en   [shape=plaintext, label="enable\ndata_p"];
+    clkrst  [shape=plaintext, label="clock\nreset"];
+    tempo   [label="Gerador de tempo\nq_cnt (0 a 249) + phase\n4 quartos de 2,5 us"];
+    fsm     [label="FSM\n+ shreg (MSB primeiro)\n+ data_reg (travado)\n+ bit_cnt"];
+    regs    [label="FFs de saida\nbusy, scl, sda_low"];
+    tri     [shape=invtriangle, label="", width=0.45, height=0.45, fixedsize=true];
+    sync    [label="Sincronizador\nsda_sync (2 FFs)"];
+    o_busy  [shape=plaintext, label="busy"];
+    o_scl   [shape=plaintext, label="scl"];
+    o_sda   [shape=plaintext, label="sda (inout)\npull-up externo"];
+
+    in_en  -> fsm;
+    clkrst -> tempo;
+    tempo  -> fsm   [label="q_tick, phase"];
+    fsm    -> regs;
+    regs   -> o_busy;
+    regs   -> o_scl;
+    regs   -> tri   [label="sda_low"];
+    tri    -> o_sda [label="0 ou Z"];
+    i_sda  [shape=plaintext, label="sda (entrada)"];
+    sync   -> i_sda [style=dashed, dir=back];
+    sync   -> fsm   [style=dashed, constraint=false, label="ACK / NACK"];
+    {rank=same; regs; sync}
+    {rank=same; tri; o_busy; o_scl; i_sda}
+}

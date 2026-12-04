@@ -1,0 +1,15 @@
+================ RELATORIO DE VERIFICACAO ================
+Testes aplicados            : 44
+Escritas corretas na porta  : 35
+NACKs tratados corretamente : 2
+Transacoes abortadas (reset): 2
+Divergencias encontradas    : 0
+---------------------- SCL ----------------------
+Periodos medidos            : 659
+Periodo minimo / maximo     : 10.0000 us / 10.0000 us
+Frequencia (pior caso)      : 100.000 kHz
+Tempo em 1 minimo / maximo  : 5.0000 us / 5.0000 us
+Duty cycle                  : 50.00 %
+Erros de tempo do SCL       : 0
+Resultado: i2c_driver conforme o esperado em todos os testes.
+============================================================

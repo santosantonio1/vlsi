@@ -1,0 +1,24 @@
+digraph fsm {
+    layout=neato; splines=true; overlap=false;
+    node [shape=circle, fontname="Helvetica", fontsize=13, penwidth=1.3, width=1.55, fixedsize=true];
+    edge [fontname="Helvetica", fontsize=11, penwidth=1.3];
+
+    S_IDLE     [shape=doublecircle, width=1.5, pos="0,3!",   label="S_IDLE\nscl=1, sda solto\nbusy=0"];
+    S_START    [pos="3.6,3!"];
+    S_ADDR     [pos="7.2,3!",  label="S_ADDR\n8 bits de 0x70\nMSB primeiro"];
+    S_ACK_ADDR [pos="10.8,3!", label="S_ACK_ADDR\nsolta SDA\nle o 9o bit"];
+    S_DATA     [pos="10.8,0!", label="S_DATA\n8 bits do dado\nMSB primeiro"];
+    S_ACK_DATA [pos="7.2,0!",  label="S_ACK_DATA\nsolta SDA\nle o 9o bit"];
+    S_STOP     [pos="3.6,0!"];
+    S_BUF      [pos="0,0!"];
+
+    S_IDLE     -> S_START    [label="enable=1\ntrava data_p, busy=1"];
+    S_START    -> S_ADDR     [label="SDA cai com SCL=1\ndepois SCL cai"];
+    S_ADDR     -> S_ACK_ADDR [label="8o bit enviado"];
+    S_ACK_ADDR -> S_DATA     [label="ACK (sda=0)      "];
+    S_ACK_ADDR -> S_STOP     [label="NACK (sda=1)"];
+    S_DATA     -> S_ACK_DATA [label="8o bit enviado"];
+    S_ACK_DATA -> S_STOP     [label="ACK lido"];
+    S_STOP     -> S_BUF      [label="SDA sobe com SCL=1"];
+    S_BUF      -> S_IDLE     [label="5 us de barramento livre\nbusy=0                       "];
+}
